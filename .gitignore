@@ -1,0 +1,8 @@
+target/
+
+# Steganos' signature. See "Opening old Steganos pictures" in the README.
+steganos-signature.txt
+
+__pycache__/
+.idea/
+.vscode/

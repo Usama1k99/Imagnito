@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/gui"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-only"
+repository = "https://github.com/Usama1k99/Imagnito"
+
+[workspace.dependencies]
+imagnito-core = { path = "crates/core" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+# The shuffles touch every byte of a picture; keep `cargo test` quick.
+[profile.dev]
+opt-level = 1

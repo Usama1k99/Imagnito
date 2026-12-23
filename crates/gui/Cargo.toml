@@ -1,0 +1,28 @@
+[package]
+name = "imagnito"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Encrypt pictures, hide text in them, or turn text into one"
+
+[[bin]]
+name = "Imagnito"
+path = "src/main.rs"
+
+[dependencies]
+imagnito-core.workspace = true
+arboard = "3"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "persistence", "system_fonts", "wayland", "x11"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+raw-window-handle = "0.6"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winresource = "0.1"
