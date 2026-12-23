@@ -8,7 +8,7 @@ use eframe::egui::{
 };
 use imagnito_core::steganos::Level;
 
-use crate::app::{Action, App, Ask, Body, Outcome, Settings, TOOLS, TextBox, Tone, Tool, count};
+use crate::app::{Action, App, Ask, Body, Outcome, Settings, TOOLS, TextBox, Tone, Tool, count, duration};
 use crate::media::{Photo, Secret};
 use crate::theme::{
     BLUE, BLUE_HOVER, DOCK, FAINT, FLOATING, HOVER, INK, MUTED, ON_BLUE, PANE, PROBLEM, ROOM, WELL, bold,
@@ -24,6 +24,9 @@ const STRIP: f32 = 104.0;
 const WRITING: f32 = 16.0;
 /// How bright a picture's glow is.
 const GLOW: u8 = 105;
+/// How long a finished operation says so, in seconds, and how long that takes to fade.
+const DONE: f64 = 2.0;
+const DONE_FADE: f64 = 0.35;
 /// How long a result takes to appear, in seconds.
 const REVEAL: f64 = 0.65;
 
@@ -782,10 +785,17 @@ fn result(app: &mut App, ui: &mut Ui) {
                 format!("{size}, {}", if saved.is_some() { "saved" } else { "not saved yet" })
             }
         };
-        if !outcome.note.is_empty() {
+        let took = format!("Took {}", duration(outcome.took));
+        line = format!("{line}. {took}");
+        if outcome.doubtful {
+            // Only what matters then, so it fits a narrow window too.
+            line = format!("{} {took}", outcome.note);
+        } else if !outcome.note.is_empty() {
             line = format!("{line}. {}", outcome.note);
         }
-        footer(ui, foot, line, if outcome.doubtful { PROBLEM } else { MUTED });
+        let age = outcome.born.map_or(f64::MAX, |born| now - born);
+        let left = done(ui, foot, app.desk().done(outcome.doubtful), age, animate);
+        footer(ui, left, line, if outcome.doubtful { PROBLEM } else { MUTED });
     }
     if save {
         app.ask = Some(Ask::Save);
@@ -799,6 +809,31 @@ fn result(app: &mut App, ui: &mut Ui) {
     if let (true, Some(Outcome { body: Body::Photo(photo), .. })) = (enlarge, &outcome) {
         app.enlarge(photo);
     }
+}
+
+/// Say that it's done, at the end of the line just above the main button, and then fade.
+/// Returns what's left of the line.
+fn done(ui: &Ui, foot: Rect, text: &str, age: f64, animate: bool) -> Rect {
+    let fade = if animate { DONE_FADE } else { 0.0 };
+    if age >= DONE + fade {
+        return foot;
+    }
+    let shown = if age < DONE { 1.0 } else { 1.0 - ((age - DONE) / fade) as f32 };
+    let wait = if age < DONE { DONE - age } else { 0.0 };
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(wait));
+
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(text.into(), FontId::proportional(14.0), INK);
+    let mut left = foot.right() - galley.size().x;
+    let top = foot.center().y - galley.size().y / 2.0;
+    painter.add(egui::epaint::TextShape::new(pos2(left, top), galley, INK).with_opacity_factor(shown));
+    if has_icons() {
+        left -= 14.0;
+        let at = pos2(left, foot.center().y);
+        painter.text(at, Align2::CENTER_CENTER, icon::DONE, icon_font(13.0), BLUE.gamma_multiply(shown));
+        left -= 7.0;
+    }
+    foot.with_max_x(left - 14.0)
 }
 
 const LEVELS: [(Level, &str, &str); 3] = [

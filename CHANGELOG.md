@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- When an operation finishes, a small note above the main button says so for two seconds.
+- The line under every result shows how long the operation took.
+
 ## 1.0.0
 
 The first version. It brings Image Encryptor, Steganos and PicIt together in one app, rewritten in Rust.

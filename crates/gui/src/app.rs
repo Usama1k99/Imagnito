@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{Context, TextureHandle, Vec2};
 use imagnito_core::picit::{self, Chance};
@@ -98,6 +99,17 @@ pub fn count(n: usize, what: &str) -> String {
     if what.is_empty() { grouped } else { format!("{grouped} {what}{}", if n == 1 { "" } else { "s" }) }
 }
 
+/// "0.26 ms", "115 ms" or "1.97 s"
+pub fn duration(took: Duration) -> String {
+    let ms = took.as_secs_f64() * 1000.0;
+    match ms {
+        ..0.01 => "under 0.01 ms".into(),
+        ..9.995 => format!("{ms:.2} ms"),
+        ..999.5 => format!("{ms:.0} ms"),
+        _ => format!("{:.2} s", ms / 1000.0),
+    }
+}
+
 #[derive(Clone)]
 pub enum Body {
     Photo(Photo),
@@ -112,14 +124,25 @@ pub struct Outcome {
     pub doubtful: bool,
     pub saved: Option<PathBuf>,
     pub file_name: String,
+    /// How long the operation itself took, without preparing the preview.
+    pub took: Duration,
     /// The input, for the moment it takes to turn into the result.
     pub before: Option<Photo>,
     pub born: Option<f64>,
 }
 
 impl Outcome {
-    fn new(body: Body, note: impl Into<String>, file_name: String) -> Self {
-        Outcome { body, note: note.into(), doubtful: false, saved: None, file_name, before: None, born: None }
+    fn new(body: Body, note: impl Into<String>, file_name: String, took: Duration) -> Self {
+        Outcome {
+            body,
+            note: note.into(),
+            doubtful: false,
+            saved: None,
+            file_name,
+            took,
+            before: None,
+            born: None,
+        }
     }
 }
 
@@ -180,6 +203,20 @@ impl Desk {
         !self.make
             && self.tool != Tool::Scramble
             && self.photo().is_some_and(|p| p.secret.is_some_and(|s| own.contains(&s)))
+    }
+
+    /// What the result says for a moment once it's there.
+    pub fn done(&self, doubtful: bool) -> &'static str {
+        match (self.tool, self.make) {
+            // Next to a warning that it may have gone wrong, more would be a claim.
+            _ if doubtful => "Finished",
+            (Tool::Scramble, true) => "Encrypted",
+            (Tool::Scramble, false) => "Decrypted",
+            (Tool::Hide, true) => "Text hidden",
+            (Tool::Hide, false) => "Text revealed",
+            (Tool::Picture, true) => "Picture created",
+            (Tool::Picture, false) => "Text read",
+        }
     }
 
     /// What's still missing before the main button can do anything.
@@ -695,6 +732,7 @@ fn perform(
     let need_photo = || photo.as_ref().ok_or("Open a picture first.");
     let need_key = || key.as_ref().ok_or(Error::KeyNeeded.to_string());
     let base = photo.as_ref().map_or("", |p| base_name(&p.name));
+    let started = Instant::now();
     match (tool, make) {
         (Tool::Scramble, _) => {
             let (photo, key) = (need_photo()?, need_key()?);
@@ -716,9 +754,10 @@ fn perform(
                     note = "Made with Image Encryptor 6.0.0.".into();
                 }
             }
+            let took = started.elapsed();
             let name = format!("{base} {}.png", if make { "encrypted" } else { "decrypted" });
             let result = Photo::new(ctx, name.clone(), photo.width, photo.height, 3, rgb);
-            let mut outcome = Outcome::new(Body::Photo(result), note, name);
+            let mut outcome = Outcome::new(Body::Photo(result), note, name, took);
             outcome.doubtful = doubtful;
             outcome.before = Some(photo.clone());
             Ok(outcome)
@@ -729,22 +768,24 @@ fn perform(
             let vertical = random_byte() & 1 == 0;
             steganos::hide(&mut pixels, photo.shape(), &text, key, level, SIGNATURES[0], vertical)
                 .map_err(problem)?;
+            let took = started.elapsed();
             let name = format!("{base} with text.png");
             let result = Photo::new(ctx, name.clone(), photo.width, photo.height, photo.channels, pixels);
-            Ok(Outcome::new(Body::Photo(result), "Looks the same, and holds your text.", name))
+            Ok(Outcome::new(Body::Photo(result), "Looks the same, and holds your text.", name, took))
         }
         (Tool::Hide, false) => {
             let photo = need_photo()?;
             let (found, signature) = photo.find().ok_or_else(|| nothing_found(photo))?;
             let revealed = found.reveal(key.as_ref(), signature).map_err(problem)?;
-            Ok(text_outcome(revealed.text, revealed.verified, base))
+            Ok(text_outcome(revealed.text, revealed.verified, base, started.elapsed()))
         }
         (Tool::Picture, true) => {
             let chance = Chance { vertical: random_byte() & 1 == 0, filler: random_byte() };
             let picture = picit::create(&text, need_key()?, chance).map_err(problem)?;
+            let took = started.elapsed();
             let name = "Text picture.png".to_owned();
             let result = Photo::new(ctx, name.clone(), picture.side, picture.side, 3, picture.rgb);
-            Ok(Outcome::new(Body::Photo(result), "", name))
+            Ok(Outcome::new(Body::Photo(result), "", name, took))
         }
         (Tool::Picture, false) => {
             let photo = need_photo()?;
@@ -759,15 +800,15 @@ fn perform(
                 None => picit::read(&picture, need_key()?)
                     .map_err(|e| if e == Error::NotPicIt { hint } else { e.to_string() })?,
             };
-            Ok(text_outcome(read.text, read.verified, base))
+            Ok(text_outcome(read.text, read.verified, base, started.elapsed()))
         }
     }
 }
 
-fn text_outcome(text: String, verified: bool, base: &str) -> Outcome {
+fn text_outcome(text: String, verified: bool, base: &str, took: Duration) -> Outcome {
     let text = TextBox::new(text);
     let note = if verified { "" } else { "If this looks garbled, the key is wrong." };
-    let mut outcome = Outcome::new(Body::Text(text), note, format!("{base}.txt"));
+    let mut outcome = Outcome::new(Body::Text(text), note, format!("{base}.txt"), took);
     outcome.doubtful = !verified;
     outcome
 }
@@ -818,6 +859,7 @@ mod tests {
         app.run();
         finish(&mut app);
         assert!(app.has_unsaved());
+        assert!(app.desk().result().unwrap().took > Duration::ZERO);
         assert_eq!(app.desk().result().unwrap().file_name, "holiday encrypted.png");
 
         app.use_result();
@@ -940,6 +982,18 @@ mod tests {
         assert!(!app.has_unsaved());
         assert_eq!(notice(&app), "Saved as photo.v2.png.");
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn durations_stay_short() {
+        let read = |micros| duration(Duration::from_micros(micros));
+        assert_eq!(read(3), "under 0.01 ms");
+        assert_eq!(read(264), "0.26 ms");
+        assert_eq!(read(9_994), "9.99 ms");
+        assert_eq!(read(9_996), "10 ms");
+        assert_eq!(read(115_400), "115 ms");
+        assert_eq!(read(999_600), "1.00 s");
+        assert_eq!(read(5_620_000), "5.62 s");
     }
 
     #[test]
